@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nginx
+  namespace: default
+  labels:
+    managed-by: cm2deploy
+data:
+  image: nginx:1.27
+  replicas: "2"
+

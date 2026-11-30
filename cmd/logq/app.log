@@ -1,0 +1,3 @@
+{"time":"2026-11-25T13:04:11Z","level":"INFO","msg":"request","method":"GET","path":"/urls","status":200,"dur_ms":3}
+{"time":"2026-11-25T13:04:12Z","level":"ERROR","msg":"request","method":"POST","path":"/urls","status":500,"dur_ms":41}
+{"time":"2026-11-25T13:04:12Z","level":"INFO","msg":"request","method":"GET","path":"/go","status":302,"dur_ms":1}

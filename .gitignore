@@ -1,0 +1,11 @@
+# Built binaries
+/main
+/shortener
+/cm2deploy
+/logq
+
+# Rust build output
+target/
+
+# Node
+node_modules/
