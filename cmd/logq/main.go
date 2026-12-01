@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"io"
 	"log"
 	"os"
@@ -33,6 +34,11 @@ func main() {
 		log.Fatal("usage: prog [-level LEVEL] file.jsonl")
 	}
 
+	if *level == "" {
+		fmt.Println("usage: prog [-level LEVEL] file.jsonl")
+		return
+	}
+
 	file, err := os.Open(flag.Arg(0))
 
 	if err != nil {
@@ -40,14 +46,23 @@ func main() {
 	}
 	defer file.Close()
 
-	ParseViaEncodeDecode(file, *level)
-	//ParseViaRawMessage(file, *level)
-	//ParseViaReadBytes(file, *level)
+	//err = ParseViaEncodeDecode(file, *level)
+	//err = ParseViaRawMessage(file, *level)
+	err = ParseViaReadBytes(file, *level)
+	if err != nil {
+		log.Fatal(err)
+	}
 }
 
-func ParseViaEncodeDecode(r io.Reader, level string) {
+func flush(w *bufio.Writer, err *error) {
+	if flushErr := w.Flush(); flushErr != nil && *err == nil {
+		*err = fmt.Errorf("flush output: %w", flushErr)
+	}
+}
+
+func ParseViaEncodeDecode(r io.Reader, level string) (err error) {
 	dest := bufio.NewWriter(os.Stdout)
-	defer dest.Flush()
+	defer flush(dest, &err)
 
 	dec := json.NewDecoder(r)
 	enc := json.NewEncoder(dest)
@@ -57,39 +72,44 @@ func ParseViaEncodeDecode(r io.Reader, level string) {
 		err := dec.Decode(&rec)
 
 		if err == io.EOF {
-			dest.Flush()
 			break
 		}
 
 		if err != nil {
-			log.Fatal(err)
+			return err
 		}
 
 		if strings.EqualFold(level, rec.Level) {
-			enc.Encode(rec)
+			if err := enc.Encode(rec); err != nil {
+				return err
+			}
 		}
 	}
+
+	return nil
 }
 
-func ParseViaRawMessage(r io.Reader, level string) {
+func ParseViaRawMessage(r io.Reader, level string) (err error) {
 	dest := bufio.NewWriter(os.Stdout)
-	defer dest.Flush()
+	defer flush(dest, &err)
 
 	dec := json.NewDecoder(r)
 
 	for {
 		raw := json.RawMessage{}
 		err := dec.Decode(&raw)
+
 		if err == io.EOF {
 			break
 		}
+
 		if err != nil {
-			log.Fatal(err)
+			return err
 		}
 
 		probe := LevelProbe{}
 		if err := json.Unmarshal(raw, &probe); err != nil {
-			log.Fatal(err)
+			return err
 		}
 
 		if strings.EqualFold(level, probe.Level) {
@@ -97,36 +117,43 @@ func ParseViaRawMessage(r io.Reader, level string) {
 			dest.WriteByte('\n')
 		}
 	}
+
+	return nil
 }
 
-func ParseViaReadBytes(r io.Reader, level string) {
+func ParseViaReadBytes(r io.Reader, level string) (err error) {
 	dest := bufio.NewWriter(os.Stdout)
-	defer dest.Flush()
+	defer flush(dest, &err)
+
 	br := bufio.NewReader(r)
 
 	for {
-		line, err := br.ReadBytes('\n')
+		line, err := br.ReadSlice('\n')
+
 		if err != nil && err != io.EOF {
-			log.Fatal(err)
+			return err
 		}
+
+		if err == io.EOF && len(line) == 0 {
+			return nil
+		}
+
 		line = bytes.TrimRight(line, "\r\n")
+
 		if len(line) == 0 {
-			if err == io.EOF {
-				break
-			}
 			continue
 		}
 
 		probe := LevelProbe{}
+
 		if err := json.Unmarshal(line, &probe); err != nil {
-			log.Fatal(err)
+			log.Printf("%v", err)
+			continue
 		}
+
 		if strings.EqualFold(level, probe.Level) {
 			dest.Write(line)
 			dest.WriteByte('\n')
-		}
-		if err == io.EOF {
-			break
 		}
 	}
 }

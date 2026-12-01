@@ -23,7 +23,7 @@ var inputs = []struct {
 
 var parsers = []struct {
 	name string
-	fn   func(io.Reader, string)
+	fn   func(io.Reader, string) error
 }{
 	{"EncodeDecode", ParseViaEncodeDecode},
 	{"RawMessage", ParseViaRawMessage},
@@ -45,7 +45,7 @@ func BenchmarkParse(b *testing.B) {
 	}
 }
 
-func benchmarkParser(b *testing.B, parse func(io.Reader, string), path string, size int64) {
+func benchmarkParser(b *testing.B, parse func(io.Reader, string) error, path string, size int64) {
 	file, err := os.Open(path)
 	if err != nil {
 		b.Fatal(err)
@@ -59,7 +59,9 @@ func benchmarkParser(b *testing.B, parse func(io.Reader, string), path string, s
 		if _, err := file.Seek(0, io.SeekStart); err != nil {
 			b.Fatal(err)
 		}
-		parse(file, "ERROR")
+		if err := parse(file, "ERROR"); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
