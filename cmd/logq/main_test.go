@@ -68,16 +68,17 @@ func benchmarkParser(b *testing.B, parse func(io.Reader, string) error, path str
 func discardStdout(b *testing.B) {
 	b.Helper()
 
-	null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
 	if err != nil {
 		b.Fatal(err)
 	}
 
 	original := os.Stdout
-	os.Stdout = null
+	os.Stdout = devNull
+
 	b.Cleanup(func() {
 		os.Stdout = original
-		null.Close()
+		devNull.Close()
 	})
 }
 

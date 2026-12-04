@@ -1,6 +1,6 @@
 module ci
 
-go 1.26.0
+go 1.27.4
 
 require (
 	k8s.io/api v0.37.2
