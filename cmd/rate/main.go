@@ -1,36 +1,156 @@
 package main
 
-// input:
-//  1  cart 200
-//  2  cart 500
-//  3  auth 200
-//  4                        ← empty line: skip
-//  5  auth 200
-//  6    search   503        ← spaces before, between and after: still valid
-//  7  search 200
-//  8  cart	200            ← a tab instead of a space: valid
-//  9  pay 502
-// 10  pay 500
-// 11  pay 200
-// 12  pay 200
-// 13  pay 200
-// 14  pay 200               ← ends with \r\n (invisible here): valid
-// 15  zeta 200
-// 16  cart                  ← 1 field: malformed
-// 17  cart abc              ← status isn't a number: malformed
-// 18  cart 200 extra        ← 3 fields: malformed
-// 19  cart 99               ← status outside 100–599: malformed
-// 20  cart 2OO              ← letter O, not zero: malformed
+import (
+	"bufio"
+	"bytes"
+	"cmp"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"slices"
+)
 
-// output:
-// service	requests	errors	err_pct
-// search	2	1	50.00
-// cart	3	1	33.33
-// pay	6	2	33.33
-// auth	2	0	0.00
-// zeta	1	0	0.00
-// malformed	5
+type serviceStats struct {
+	requests int
+	errs     int
+}
+
+func (s serviceStats) errPct() float64 {
+	return float64(s.errs) / float64(s.requests) * 100
+}
+
+type summary struct {
+	services  map[string]*serviceStats
+	malformed int
+}
+
+func newSummary() *summary {
+	return &summary{services: map[string]*serviceStats{}}
+}
+
+func (s *summary) addLine(line []byte) {
+	if len(bytes.TrimSpace(line)) == 0 {
+		return
+	}
+
+	service, status, ok := parseLine(line)
+	if !ok {
+		s.malformed++
+		return
+	}
+
+	st := s.services[string(service)]
+	if st == nil {
+		st = &serviceStats{}
+		s.services[string(service)] = st
+	}
+	st.requests++
+
+	if status >= 500 {
+		st.errs++
+	}
+}
+
+func run(args []string, r io.Reader, stdout, stderr io.Writer) int {
+	if len(args) > 1 {
+		fmt.Fprintln(stderr, "usage: rate [file|-]")
+		return 2
+	}
+
+	in := r
+	if len(args) == 1 && args[0] != "-" {
+		f, err := os.Open(args[0])
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		defer f.Close()
+		in = f
+	}
+
+	sum, err := summarize(in)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+
+	bw := bufio.NewWriter(stdout)
+	err = writeReport(bw, sum)
+	if ferr := bw.Flush(); err == nil {
+		err = ferr
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+
+	return 0
+}
+
+func summarize(r io.Reader) (*summary, error) {
+	sum := newSummary()
+	sc := bufio.NewScanner(r)
+	for sc.Scan() {
+		sum.addLine(sc.Bytes())
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	return sum, nil
+}
+
+func writeReport(w io.Writer, sum *summary) error {
+	if _, err := fmt.Fprintln(w, "service\trequests\terrors\terr_pct"); err != nil {
+		return err
+	}
+
+	names := slices.Collect(maps.Keys(sum.services))
+	slices.SortFunc(names, func(a, b string) int {
+		x, y := sum.services[a], sum.services[b]
+		return cmp.Or(
+			cmp.Compare(y.errs*x.requests, x.errs*y.requests),
+			cmp.Compare(a, b),
+		)
+	})
+
+	for _, name := range names {
+		st := sum.services[name]
+		if _, err := fmt.Fprintf(w, "%s\t%d\t%d\t%.2f\n", name, st.requests, st.errs, st.errPct()); err != nil {
+			return err
+		}
+	}
+
+	_, err := fmt.Fprintf(w, "malformed\t%d\n", sum.malformed)
+	return err
+}
+
+func parseLine(line []byte) (service []byte, status int, ok bool) {
+	fields := bytes.Fields(line)
+	if len(fields) != 2 {
+		return nil, 0, false
+	}
+	status, ok = parseStatus(fields[1])
+	if !ok {
+		return nil, 0, false
+	}
+	return fields[0], status, true
+}
+
+func parseStatus(status []byte) (int, bool) {
+	if len(status) != 3 || status[0] < '1' || status[0] > '5' {
+		return 0, false
+	}
+	code := 0
+	for _, c := range status {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		code = code*10 + int(c-'0')
+	}
+	return code, true
+}
 
 func main() {
-
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
