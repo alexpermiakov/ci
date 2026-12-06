@@ -51,6 +51,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 func summarize(r io.Reader) (stats map[string]*counts, malformed int, err error) {
 	stats = map[string]*counts{}
 	sc := bufio.NewScanner(r)
+	sc.Buffer(nil, 1<<20+2)
 
 	for sc.Scan() {
 		f := strings.Fields(sc.Text())
@@ -95,7 +96,7 @@ func writeReport(w io.Writer, stats map[string]*counts, malformed int) error {
 	fmt.Fprintln(bw, "service\trequests\terrors\terr_pct")
 	for _, n := range names {
 		c := stats[n]
-		fmt.Fprintf(bw, "%s\t%d\t%d\t%.2f\n", n, c.requests, c.errs, float64(c.errs)/float64(c.requests)*100)
+		fmt.Fprintf(bw, "%s\t%d\t%d\t%.2f\n", n, c.requests, c.errs, 100*float64(c.errs)/float64(c.requests))
 	}
 	fmt.Fprintf(bw, "malformed\t%d\n", malformed)
 	return bw.Flush()
