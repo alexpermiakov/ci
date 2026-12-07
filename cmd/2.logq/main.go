@@ -12,6 +12,10 @@ import (
 	"strings"
 )
 
+// For app.log:
+// -level error prints the POST /urls 500
+// -level info prints the GET /urls 200 and GET /go 302 lines
+
 type LogEntry struct {
 	Time   string `json:"time"`
 	Level  string `json:"level"`

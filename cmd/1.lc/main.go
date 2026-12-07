@@ -9,10 +9,7 @@ import (
 	"os"
 )
 
-// printf 'a\n\n   \nbb\r\nccc' | lc -                      # lines=5 blank=2 longest=3
-// printf '' | lc -                                          # lines=0 blank=0 longest=0
-// head -c 500000 /dev/zero | tr '\0' x | lc -               # lines=1 blank=0 longest=500000
-// head -c 2000000 /dev/zero | tr '\0' x | lc -; echo $?     # error on stderr, then 1
+// lc app.log # lines=3 blank=0 longest=41
 
 func openInput(name string) (io.Reader, func() error, error) {
 	if name == "" || name == "-" {
