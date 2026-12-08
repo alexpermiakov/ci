@@ -12,7 +12,7 @@ import (
 
 // n=5 p50=42 p90=60000 p99=60000 malformed=5
 
-const max = 60000
+const maxValue = 60000
 
 type histogram struct {
 	counts    []int
@@ -50,7 +50,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 func collect(r io.Reader) (histogram, error) {
-	h := histogram{counts: make([]int, max+1)}
+	h := histogram{counts: make([]int, maxValue+1)}
 	sc := bufio.NewScanner(r)
 
 	for sc.Scan() {
@@ -60,7 +60,7 @@ func collect(r io.Reader) (histogram, error) {
 		}
 
 		v, err := strconv.Atoi(line)
-		if err != nil || v < 0 || v > max {
+		if err != nil || v < 0 || v > maxValue {
 			h.malformed++
 			continue
 		}
@@ -73,14 +73,22 @@ func collect(r io.Reader) (histogram, error) {
 }
 
 func report(w io.Writer, h histogram) {
-	fmt.Fprintf(w, "n=%d p50=%d p90=%d p99=%d malformed=%d\n",
-		h.n, h.percentile(50), h.percentile(90), h.percentile(99), h.malformed)
+	fmt.Fprintf(w, "n=%d p50=%s p90=%s p99=%s malformed=%d\n",
+		h.n, h.formatPct(50), h.formatPct(90), h.formatPct(99), h.malformed)
 }
 
-// The target index is k = ⌈p·n/100⌉
-func (h histogram) percentile(p int) int {
+func (h histogram) formatPct(p int) string {
+	v, ok := h.percentile(p)
+	if !ok {
+		return "-"
+	}
+	return strconv.Itoa(v)
+}
+
+// k = ⌈p·n/100⌉
+func (h histogram) percentile(p int) (v int, ok bool) {
 	if h.n == 0 {
-		return 0
+		return 0, false
 	}
 
 	k := int(math.Ceil(float64(p*h.n) / 100))
@@ -89,11 +97,11 @@ func (h histogram) percentile(p int) int {
 	for v, c := range h.counts {
 		s += c
 		if s >= k {
-			return v
+			return v, true
 		}
 	}
 
-	return 0
+	return 0, false
 }
 
 func main() {
