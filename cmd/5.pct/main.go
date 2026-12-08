@@ -44,7 +44,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	report(stdout, h)
+	if err := report(stdout, h); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 
 	return 0
 }
@@ -72,9 +75,10 @@ func collect(r io.Reader) (histogram, error) {
 	return h, sc.Err()
 }
 
-func report(w io.Writer, h histogram) {
-	fmt.Fprintf(w, "n=%d p50=%s p90=%s p99=%s malformed=%d\n",
+func report(w io.Writer, h histogram) error {
+	_, err := fmt.Fprintf(w, "n=%d p50=%s p90=%s p99=%s malformed=%d\n",
 		h.n, h.formatPct(50), h.formatPct(90), h.formatPct(99), h.malformed)
+	return err
 }
 
 func (h histogram) formatPct(p int) string {

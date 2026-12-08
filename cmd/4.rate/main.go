@@ -34,13 +34,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		r = f
 	}
 
-	summary, malformed, err := summarize(r)
+	summary, malformed, err := collect(r)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
 
-	if err := writeReport(stdout, summary, malformed); err != nil {
+	if err := report(stdout, summary, malformed); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
@@ -48,7 +48,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func summarize(r io.Reader) (map[string]*stat, int, error) {
+func collect(r io.Reader) (map[string]*stat, int, error) {
 	stats := map[string]*stat{}
 	malformed := 0
 	sc := bufio.NewScanner(r)
@@ -90,7 +90,7 @@ func summarize(r io.Reader) (map[string]*stat, int, error) {
 	return stats, malformed, nil
 }
 
-func writeReport(w io.Writer, stats map[string]*stat, malformed int) error {
+func report(w io.Writer, stats map[string]*stat, malformed int) error {
 	bw := bufio.NewWriter(w)
 
 	if _, err := fmt.Fprintln(bw, "service\trequests\terrors\terr_cnt"); err != nil {

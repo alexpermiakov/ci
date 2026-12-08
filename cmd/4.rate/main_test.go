@@ -19,7 +19,7 @@ func deref(m map[string]*stat) map[string]stat {
 	return out
 }
 
-func TestSummarize(t *testing.T) {
+func TestCollect(t *testing.T) {
 	tests := []struct {
 		name          string
 		in            string
@@ -76,26 +76,26 @@ func TestSummarize(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			stats, malformed, err := summarize(strings.NewReader(tt.in))
+			stats, malformed, err := collect(strings.NewReader(tt.in))
 			if err != nil {
-				t.Fatalf("summarize(%q) unexpected error: %v", tt.in, err)
+				t.Fatalf("collect(%q) unexpected error: %v", tt.in, err)
 			}
 
 			got := deref(stats)
 			if !maps.Equal(got, tt.wantStat) {
-				t.Errorf("summarize(%q) stats = %v, want %v", tt.in, got, tt.wantStat)
+				t.Errorf("collect(%q) stats = %v, want %v", tt.in, got, tt.wantStat)
 			}
 			if malformed != tt.wantMalformed {
-				t.Errorf("summarize(%q) malformed = %d, want %d", tt.in, malformed, tt.wantMalformed)
+				t.Errorf("collect(%q) malformed = %d, want %d", tt.in, malformed, tt.wantMalformed)
 			}
 		})
 	}
 }
 
-func TestSummarizeLongLine(t *testing.T) {
+func TestcollectLongLine(t *testing.T) {
 
 	ok := strings.Repeat("x", 900_000) + "\napi 200\n"
-	stats, malformed, err := summarize(strings.NewReader(ok))
+	stats, malformed, err := collect(strings.NewReader(ok))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -107,14 +107,14 @@ func TestSummarizeLongLine(t *testing.T) {
 	}
 
 	tooLong := strings.Repeat("x", 1_000_001) + "\n"
-	if _, _, err := summarize(strings.NewReader(tooLong)); !errors.Is(err, bufio.ErrTooLong) {
+	if _, _, err := collect(strings.NewReader(tooLong)); !errors.Is(err, bufio.ErrTooLong) {
 		t.Errorf("err = %v, want %v", err, bufio.ErrTooLong)
 	}
 }
 
-func TestSummarizeReaderError(t *testing.T) {
+func TestcollectReaderError(t *testing.T) {
 	boom := errors.New("boom")
-	stats, malformed, err := summarize(iotest.ErrReader(boom))
+	stats, malformed, err := collect(iotest.ErrReader(boom))
 	if !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want %v", err, boom)
 	}
@@ -175,7 +175,7 @@ func TestWriteReport(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var sb strings.Builder
-			if err := writeReport(&sb, tt.stats, tt.malformed); err != nil {
+			if err := report(&sb, tt.stats, tt.malformed); err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
 			if got := sb.String(); got != tt.want {
@@ -191,7 +191,7 @@ func (w errWriter) Write([]byte) (int, error) { return 0, w.err }
 
 func TestWriteReportWriterError(t *testing.T) {
 	boom := errors.New("boom")
-	err := writeReport(errWriter{boom}, map[string]*stat{"api": {1, 0}}, 0)
+	err := report(errWriter{boom}, map[string]*stat{"api": {1, 0}}, 0)
 	if !errors.Is(err, boom) {
 		t.Errorf("err = %v, want %v", err, boom)
 	}
