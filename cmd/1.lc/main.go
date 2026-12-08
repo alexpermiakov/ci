@@ -5,69 +5,58 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"log"
 	"os"
 )
 
-// lc app.log # lines=3 blank=0 longest=41
-
-func openInput(name string) (io.Reader, func() error, error) {
-	if name == "" || name == "-" {
-		return os.Stdin, func() error { return nil }, nil
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) > 1 {
+		fmt.Fprintln(stderr, "usage: lc [file|-]")
+		return 2
 	}
-	f, err := os.Open(name)
+
+	r := stdin
+	if len(args) == 1 && args[0] != "-" {
+		f, err := os.Open(args[0])
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		defer f.Close()
+		r = f
+	}
+
+	lines, blank, longest, err := count(r)
 	if err != nil {
-		return nil, nil, err
+		fmt.Fprintln(stderr, err)
+		return 1
 	}
 
-	return f, f.Close, nil
+	fmt.Fprintf(stdout, "lines = %d, blank = %d, longest = %d\n", lines, blank, longest)
+
+	return 0
 }
 
-func count(r io.Reader) (lines, blank, longest int, err error) {
-	const maxLine = 2 << 20
+func count(r io.Reader) (int, int, int, error) {
+	lines, blank, longest := 0, 0, 0
 	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64*1024), maxLine)
+	sc.Buffer(nil, 2<<20)
 
 	for sc.Scan() {
 		line := sc.Bytes()
 		lines++
 		longest = max(longest, len(line))
-
 		if len(bytes.TrimSpace(line)) == 0 {
 			blank++
 		}
 	}
 
 	if err := sc.Err(); err != nil {
-		return 0, 0, 0, fmt.Errorf("line %d: %w", lines+1, err)
+		return 0, 0, 0, err
 	}
 
 	return lines, blank, longest, nil
 }
 
 func main() {
-	if len(os.Args) > 2 {
-		fmt.Fprintln(os.Stderr, "usage: lc [file|-]")
-		os.Exit(2)
-	}
-
-	name := ""
-	if len(os.Args) == 2 {
-		name = os.Args[1]
-	}
-
-	r, closeInput, err := openInput(name)
-
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer closeInput()
-
-	lines, blank, longest, err := count(r)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "lc:", err)
-		os.Exit(1)
-	}
-
-	fmt.Printf("lines=%d blank=%d longest=%d\n", lines, blank, longest)
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }

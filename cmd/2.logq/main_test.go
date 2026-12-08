@@ -7,11 +7,96 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
 
-// go test -run '^$' -bench 'Parse/small' -benchmem ./cmd/logq
+const sample = `{"level":"INFO","msg":"a"}
+{"level":"ERROR","msg":"b"}
+not json
+{"level":"error","msg":"c"}
+`
+
+func TestRun(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.log")
+	if err := os.WriteFile(path, []byte(sample), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name       string
+		args       []string
+		wantCode   int
+		wantStdout string
+		wantStderr string // substring; empty means stderr must be empty
+	}{
+		{
+			name:       "stdin, case-insensitive match",
+			args:       []string{"-level", "ERROR"},
+			wantStdout: "{\"level\":\"ERROR\",\"msg\":\"b\"}\n{\"level\":\"error\",\"msg\":\"c\"}\n",
+		},
+		{
+			name:       "dash reads stdin",
+			args:       []string{"-level", "info", "-"},
+			wantStdout: "{\"level\":\"INFO\",\"msg\":\"a\"}\n",
+		},
+		{
+			name:       "file argument",
+			args:       []string{"-level", "info", path},
+			wantStdout: "{\"level\":\"INFO\",\"msg\":\"a\"}\n",
+		},
+		{
+			name: "no matches",
+			args: []string{"-level", "debug"},
+		},
+		{
+			name:     "help",
+			args:     []string{"-h"},
+			wantCode: 2,
+		},
+		{
+			name:     "unknown flag",
+			args:     []string{"-bogus"},
+			wantCode: 2,
+		},
+		{
+			name:       "too many args",
+			args:       []string{"a", "b"},
+			wantCode:   2,
+			wantStderr: "usage: logq",
+		},
+		{
+			name:       "missing file",
+			args:       []string{filepath.Join(t.TempDir(), "nope.log")},
+			wantCode:   1,
+			wantStderr: "no such file",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var stdout, stderr strings.Builder
+
+			code := run(tt.args, strings.NewReader(sample), &stdout, &stderr)
+
+			if code != tt.wantCode {
+				t.Errorf("exit code = %d, want %d", code, tt.wantCode)
+			}
+			if got := stdout.String(); got != tt.wantStdout {
+				t.Errorf("stdout = %q, want %q", got, tt.wantStdout)
+			}
+			if tt.wantStderr == "" && stderr.Len() > 0 {
+				t.Errorf("unexpected stderr: %q", stderr.String())
+			}
+			if !strings.Contains(stderr.String(), tt.wantStderr) {
+				t.Errorf("stderr = %q, want it to contain %q", stderr.String(), tt.wantStderr)
+			}
+		})
+	}
+}
+
+// ./bench.sh Filter/small
 var inputs = []struct {
 	name string
 	size int64
@@ -21,65 +106,30 @@ var inputs = []struct {
 	{"large=10GiB", 10 << 30},
 }
 
-var parsers = []struct {
-	name string
-	fn   func(io.Reader, string) error
-}{
-	{"EncodeDecode", ParseViaEncodeDecode},
-	{"RawMessage", ParseViaRawMessage},
-	{"ReadBytes", ParseViaReadBytes},
-}
-
-func BenchmarkParse(b *testing.B) {
+func BenchmarkFilter(b *testing.B) {
 	for _, input := range inputs {
 		b.Run(input.name, func(b *testing.B) {
 			path := filepath.Join(b.TempDir(), "app.log")
 			size := generateLog(b, path, input.size)
 
-			for _, parser := range parsers {
-				b.Run(parser.name, func(b *testing.B) {
-					benchmarkParser(b, parser.fn, path, size)
-				})
+			file, err := os.Open(path)
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer file.Close()
+
+			b.SetBytes(size) // enables the MB/s column
+
+			for b.Loop() {
+				if _, err := file.Seek(0, io.SeekStart); err != nil {
+					b.Fatal(err)
+				}
+				if err := filterByFlag(file, io.Discard, "ERROR"); err != nil {
+					b.Fatal(err)
+				}
 			}
 		})
 	}
-}
-
-func benchmarkParser(b *testing.B, parse func(io.Reader, string) error, path string, size int64) {
-	file, err := os.Open(path)
-	if err != nil {
-		b.Fatal(err)
-	}
-	defer file.Close()
-
-	discardStdout(b)
-	b.SetBytes(size) // enables the MB/s column
-
-	for b.Loop() {
-		if _, err := file.Seek(0, io.SeekStart); err != nil {
-			b.Fatal(err)
-		}
-		if err := parse(file, "ERROR"); err != nil {
-			b.Fatal(err)
-		}
-	}
-}
-
-func discardStdout(b *testing.B) {
-	b.Helper()
-
-	devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
-	if err != nil {
-		b.Fatal(err)
-	}
-
-	original := os.Stdout
-	os.Stdout = devNull
-
-	b.Cleanup(func() {
-		os.Stdout = original
-		devNull.Close()
-	})
 }
 
 func generateLog(b *testing.B, path string, target int64) int64 {
