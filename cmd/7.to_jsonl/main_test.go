@@ -1,10 +1,47 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func BenchmarkToJSONL(b *testing.B) {
+	var sb strings.Builder
+	sb.WriteString("[\n")
+	for i := range 100_000 {
+		if i > 0 {
+			sb.WriteString(",\n")
+		}
+		fmt.Fprintf(&sb, `  {
+    "ts": "2026-12-09T13:00:%02dZ",
+    "level": "INFO",
+    "service": "api",
+    "msg": "request handled",
+    "http": {"method": "GET", "path": "/items/%d", "status": 200, "duration_ms": %d}
+  }`, i%60, i, i%500)
+	}
+	sb.WriteString("\n]\n")
+
+	path := filepath.Join(b.TempDir(), "items.json")
+	if err := os.WriteFile(path, []byte(sb.String()), 0o644); err != nil {
+		b.Fatal(err)
+	}
+
+	for _, size := range []int{4 << 10, 64 << 10, 256 << 10, 1 << 20} {
+		b.Run(fmt.Sprintf("buf=%dKB", size>>10), func(b *testing.B) {
+			b.SetBytes(int64(sb.Len()))
+			b.ReportAllocs()
+			for b.Loop() {
+				if err := toJSONLSize(path, size); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
 
 func TestToJSONL(t *testing.T) {
 	tests := []struct {
