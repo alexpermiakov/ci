@@ -1,0 +1,178 @@
+[
+  {
+    "ts": "2026-12-09T13:00:01Z",
+    "level": "INFO",
+    "service": "api",
+    "msg": "server started",
+    "port": 8080
+  },
+  {
+    "ts": "2026-12-09T13:00:04Z",
+    "level": "INFO",
+    "service": "api",
+    "msg": "request handled",
+    "http": {
+      "method": "GET",
+      "path": "/healthz",
+      "status": 200,
+      "latency_ms": 3
+    }
+  },
+  {
+    "ts": "2026-12-09T13:00:09Z",
+    "level": "WARN",
+    "service": "worker",
+    "msg": "retrying job",
+    "job_id": "job-4821",
+    "attempt": 2,
+    "tags": ["queue", "retry"]
+  },
+  {
+    "ts": "2026-12-09T13:00:12Z",
+    "level": "ERROR",
+    "service": "api",
+    "msg": "upstream timeout: \"payments\" did not respond",
+    "http": {
+      "method": "POST",
+      "path": "/v1/orders",
+      "status": 504,
+      "latency_ms": 30000
+    }
+  },
+  {
+    "ts": "2026-12-09T13:00:15Z",
+    "level": "INFO",
+    "service": "worker",
+    "msg": "job completed",
+    "job_id": "job-4821",
+    "attempt": 3,
+    "tags": []
+  },
+  {
+    "ts": "2026-12-09T13:00:20Z",
+    "level": "DEBUG",
+    "service": "api",
+    "msg": "cache stats",
+    "cache": {
+      "hits": 412,
+      "misses": 37,
+      "ratio": 0.9176
+    },
+    "user": null
+  },
+  {
+    "ts": "2026-12-09T13:00:24Z",
+    "level": "INFO",
+    "service": "auth",
+    "msg": "user logged in via <a href=\"/sso?next=/home&lang=en\">SSO</a>",
+    "user": {
+      "id": 1042,
+      "name": "dana",
+      "roles": ["admin", "billing"]
+    }
+  },
+  {
+    "ts": "2026-12-09T13:00:27Z",
+    "level": "INFO",
+    "service": "api",
+    "msg": "request handled",
+    "http": {
+      "method": "GET",
+      "path": "/v1/orders?page=2&limit=50",
+      "status": 200,
+      "latency_ms": 41
+    }
+  },
+  {
+    "ts": "2026-12-09T13:00:31Z",
+    "level": "WARN",
+    "service": "auth",
+    "msg": "invalid password for <b>o'brien</b>",
+    "user": {
+      "id": 2210,
+      "name": "o'brien",
+      "roles": []
+    },
+    "attempt": 4
+  },
+  {
+    "ts": "2026-12-09T13:00:33Z",
+    "level": "ERROR",
+    "service": "worker",
+    "msg": "job failed: <nil> pointer & retries exhausted\nstack: handler.go:88",
+    "job_id": "job-4830",
+    "attempt": 5,
+    "tags": ["queue", "dead-letter"]
+  },
+  {
+    "ts": "2026-12-09T13:00:38Z",
+    "level": "INFO",
+    "service": "scheduler",
+    "msg": "cron tick <every 1m>",
+    "next_run": "2026-12-09T13:01:00Z",
+    "enabled": true
+  },
+  {
+    "ts": "2026-12-09T13:00:41Z",
+    "level": "DEBUG",
+    "service": "worker",
+    "msg": "batch processed: ok > 99% && failed < 1%",
+    "batch": {
+      "size": 250,
+      "ok": 248,
+      "failed": 2,
+      "failed_ids": ["rec-77", "rec-193"]
+    }
+  },
+  {
+    "ts": "2026-12-09T13:00:45Z",
+    "level": "INFO",
+    "service": "api",
+    "msg": "request handled",
+    "http": {
+      "method": "DELETE",
+      "path": "/v1/orders/9917",
+      "status": 204,
+      "latency_ms": 12
+    },
+    "user_agent": "<script>alert('x')</script>",
+    "user": {
+      "id": 1042,
+      "name": "dana",
+      "roles": ["admin", "billing"]
+    }
+  },
+  {
+    "ts": "2026-12-09T13:00:50Z",
+    "level": "WARN",
+    "service": "api",
+    "msg": "slow query",
+    "db": {
+      "table": "orders",
+      "sql": "SELECT * FROM orders WHERE total > 100 AND status <> 'void'",
+      "duration_ms": 1850.5,
+      "rows": 12034
+    },
+    "enabled": false
+  },
+  {
+    "ts": "2026-12-09T13:00:53Z",
+    "level": "INFO",
+    "service": "auth",
+    "msg": "token refreshed — expires in 1h &amp; scope=&lt;read&gt;",
+    "user": {
+      "id": 3301,
+      "name": "zoë",
+      "roles": ["viewer"]
+    }
+  },
+  {
+    "ts": "2026-12-09T13:00:59Z",
+    "level": "INFO",
+    "service": "api",
+    "msg": "shutting down<br/>bye & see you",
+    "uptime_s": 58,
+    "signal": "SIGTERM",
+    "pending": null
+  }
+]

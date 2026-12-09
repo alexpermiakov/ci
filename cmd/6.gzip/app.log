@@ -1,0 +1,7 @@
+{"ts":"2026-11-25T13:00:00.123Z","service":"cart","method":"GET","path":"/api/v1/cart","status":200,"dur_ms":0,"trace_id":"581ce1ff0e4ae394"}
+{"ts":"2026-11-25T13:00:00.124Z","service":"cart","method":"GET","path":"/api/v1/cart","status":200,"trace_id":"9a1f03c2d4e5b6a7"}
+{"ts":"2026-11-25T13:00:00.125Z","service":"cart","method":"POST","path":"/api/v1/cart/items","status":200,"dur_ms":null,"trace_id":"0b7c2e9f1a3d4c5e"}
+{"ts":"2026-11-25T13:00:00.126Z","service":"","method":"GET","path":"/api/v1/cart","status":200,"dur_ms":5,"trace_id":"7e6d5c4b3a291807"}
+{"ts":"2026-11-25T13:00:00.127Z","service":"checkout","method":"POST","path":"/api/v1/checkout","status":"500","dur_ms":5,"trace_id":"1c2d3e4f5a6b7c8d"}
+{"ts":"2026-11-25T13:00:00.128Z","service":"checkout","method":"POST","path":"/api/v1/checkout","status":700,"dur_ms":5,"trace_id":"2d3e4f5a6b7c8d9e"}
+{"ts":"2026-11-25T13:00:00.129Z","service":"auth","method":"POST","path":"/api/v1/login","status":200,"dur_ms":5,"trace_id":"3e4f5a6b7c8d9e0f"}
