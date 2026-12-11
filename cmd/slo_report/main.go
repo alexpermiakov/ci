@@ -15,39 +15,49 @@ import (
 	"text/tabwriter"
 )
 
-const maxValue = 60000
+const (
+	maxDurMS   = 60000
+	maxLineLen = 1<<20 + 2
+)
 
-type Stat struct {
+type stat struct {
 	requests int
 	errs     int
-	count    []int
-	p50_ms   int
-	p99_ms   int
+	count    []int // count[ms] = number of requests that took ms milliseconds
 }
 
-func (stat *Stat) percentile(p int) int {
-	s := 0
-	//k = ⌈p·n/100⌉
-	k := int(math.Ceil(float64(p*stat.requests) / 100))
-
-	for v, c := range stat.count {
-		s += c
-		if s >= k {
-			return v
+// percentile returns the nearest-rank p-th percentile: k = ⌈p·n/100⌉.
+func (s *stat) percentile(p int) int {
+	k := int(math.Ceil(float64(p*s.requests) / 100))
+	seen := 0
+	for ms, c := range s.count {
+		seen += c
+		if seen >= k {
+			return ms
 		}
 	}
 	return 0
 }
 
-type Report struct {
-	service   map[string]*Stat
+func (s *stat) errPct() float64 {
+	return float64(s.errs*100) / float64(s.requests)
+}
+
+type report struct {
+	services  map[string]*stat
 	malformed int
 }
 
-type Prob struct {
+type entry struct {
 	Service string `json:"service"`
 	Status  *int   `json:"status"`
 	DurMS   *int   `json:"dur_ms"`
+}
+
+func (e *entry) valid() bool {
+	return e.Service != "" &&
+		e.DurMS != nil && *e.DurMS >= 0 && *e.DurMS <= maxDurMS &&
+		e.Status != nil && *e.Status >= 100 && *e.Status < 600
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -81,14 +91,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		r = zr
 	}
 
-	data, err := collect(r)
-
+	rep, err := collect(r)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
 
-	if err := report(stdout, data); err != nil {
+	if err := rep.print(stdout); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
@@ -96,10 +105,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func collect(r io.Reader) (*Report, error) {
-	report := &Report{service: make(map[string]*Stat)}
+func collect(r io.Reader) (*report, error) {
+	rep := &report{services: make(map[string]*stat)}
 	sc := bufio.NewScanner(r)
-	sc.Buffer(nil, 1<<20+2)
+	sc.Buffer(nil, maxLineLen)
 
 	for sc.Scan() {
 		line := bytes.TrimSpace(sc.Bytes())
@@ -107,73 +116,48 @@ func collect(r io.Reader) (*Report, error) {
 			continue
 		}
 
-		prob := Prob{}
-
-		if err := json.Unmarshal(line, &prob); err != nil {
-			report.malformed++
+		var e entry
+		if err := json.Unmarshal(line, &e); err != nil || !e.valid() {
+			rep.malformed++
 			continue
 		}
 
-		if prob.Service == "" {
-			report.malformed++
-			continue
+		s := rep.services[e.Service]
+		if s == nil {
+			s = &stat{count: make([]int, maxDurMS+1)}
+			rep.services[e.Service] = s
 		}
 
-		if prob.DurMS == nil || *prob.DurMS < 0 || *prob.DurMS > maxValue {
-			report.malformed++
-			continue
-		}
-
-		if prob.Status == nil || *prob.Status < 100 || *prob.Status >= 600 {
-			report.malformed++
-			continue
-		}
-
-		stat := report.service[prob.Service]
-		if stat == nil {
-			stat = &Stat{count: make([]int, maxValue+1)}
-			report.service[prob.Service] = stat
-		}
-
-		stat.count[*prob.DurMS]++
-		stat.requests++
-
-		if *prob.Status >= 500 {
-			stat.errs++
+		s.count[*e.DurMS]++
+		s.requests++
+		if *e.Status >= 500 {
+			s.errs++
 		}
 	}
 
-	for k := range report.service {
-		srvStat := report.service[k]
-		srvStat.p50_ms = srvStat.percentile(50)
-		srvStat.p99_ms = srvStat.percentile(99)
-
-	}
-
-	return report, sc.Err()
+	return rep, sc.Err()
 }
 
-func report(w io.Writer, data *Report) error {
+func (rep *report) print(w io.Writer) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "service\trequests\terrors\terr_pct\tp50_ms\tp99_ms")
 
-	names := slices.Collect(maps.Keys(data.service))
+	names := slices.Collect(maps.Keys(rep.services))
 	slices.SortFunc(names, func(a, b string) int {
-		x, y := data.service[b], data.service[a]
+		sa, sb := rep.services[a], rep.services[b]
 		return cmp.Or(
-			cmp.Compare(x.errs*y.requests, y.errs*x.requests),
+			-cmp.Compare(sa.errs*sb.requests, sb.errs*sa.requests),
 			cmp.Compare(a, b),
 		)
 	})
 
-	for _, k := range names {
-		st := data.service[k]
-		fmt.Fprintf(tw,
-			"%s\t%d\t%d\t%.2f\t%d\t%d\n",
-			k, st.requests, st.errs, float64(st.errs*100)/float64(st.requests), st.p50_ms, st.p99_ms)
+	for _, name := range names {
+		s := rep.services[name]
+		fmt.Fprintf(tw, "%s\t%d\t%d\t%.2f\t%d\t%d\n",
+			name, s.requests, s.errs, s.errPct(), s.percentile(50), s.percentile(99))
 	}
 
-	fmt.Fprintf(tw, "malformed\t%d\n", data.malformed)
+	fmt.Fprintf(tw, "malformed\t%d\n", rep.malformed)
 
 	return tw.Flush()
 }
