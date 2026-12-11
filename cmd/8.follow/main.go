@@ -3,23 +3,15 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 )
-
-// follow FILE should behave like tail -n 0 -F FILE
-
-// in linux tail (-f vs -F across a log rotation)
-// -f kept reading the old file (now named app.log.1)
-// and silently missed everything written to the new app.log.
-// That's how tailing breaks after log rotation in production.
-
-// -F noticed that the name now pointed to a different file,
-// reopened it, and kept going.
 
 func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 1 {
@@ -71,6 +63,91 @@ func follow(ctx context.Context, r io.Reader, w io.Writer) error {
 			return err
 		}
 	}
+}
+
+type RotatingFile struct {
+	path string
+	file *os.File
+}
+
+func openRotating(path string) (*RotatingFile, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+
+	if _, err := f.Seek(0, io.SeekEnd); err != nil {
+		f.Close()
+		return nil, err
+	}
+
+	return &RotatingFile{path: path, file: f}, nil
+}
+
+func (rf *RotatingFile) Read(buf []byte) (int, error) {
+	n, err := rf.file.Read(buf)
+
+	if err != io.EOF || n > 0 {
+		return n, err
+	}
+
+	rotated, cerr := rf.checkRotation()
+
+	if cerr != nil {
+		return 0, cerr
+	}
+
+	if !rotated {
+		return n, err
+	}
+
+	return rf.file.Read(buf)
+}
+
+func (rf *RotatingFile) checkRotation() (bool, error) {
+	named, err := os.Stat(rf.path)
+
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+
+	opened, err := rf.file.Stat()
+	if err != nil {
+		return false, err
+	}
+
+	if os.SameFile(named, opened) {
+		curPos, err := rf.file.Seek(0, io.SeekCurrent)
+		if err != nil {
+			return false, err
+		}
+
+		if curPos > opened.Size() {
+			_, err = rf.file.Seek(0, io.SeekStart)
+		}
+
+		return false, err
+	}
+
+	f, err := os.Open(rf.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+
+	rf.file.Close()
+	rf.file = f
+
+	return true, nil
+}
+
+func (rf *RotatingFile) Close() error {
+	return rf.file.Close()
 }
 
 func main() {
