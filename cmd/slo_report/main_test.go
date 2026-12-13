@@ -13,6 +13,53 @@ import (
 	"time"
 )
 
+func TestRun(t *testing.T) {
+	// a: 4 requests, one 5xx -> 25%, p50 = 2nd fastest (20), p99 = 4th (40)
+	// b: 404 is not an error -> 0%
+	// c: one 503 -> 100%; sorted first
+	// malformed: bad JSON, missing dur_ms, dur_ms over the max; the blank line is skipped
+	const input = `{"service":"a","status":200,"dur_ms":10}
+{"service":"a","status":500,"dur_ms":30}
+{"service":"b","status":200,"dur_ms":5}
+not json
+{"service":"a","status":200,"dur_ms":20}
+
+{"service":"c","status":200}
+{"service":"b","status":404,"dur_ms":7}
+{"service":"c","status":503,"dur_ms":100}
+{"service":"c","status":200,"dur_ms":60001}
+  {"service":"a","status":200,"dur_ms":40}
+`
+	const want = `service    requests  errors  err_pct  p50_ms  p99_ms
+c          1         1       100.00   100     100
+a          4         1       25.00    20      40
+b          2         0       0.00     5       7
+malformed  3
+`
+
+	path := filepath.Join(t.TempDir(), "access.jsonl")
+	if err := os.WriteFile(path, []byte(input), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// With all CPUs the ~500-byte file is cut into more ranges than it has
+	// lines, so splitPoints must not lose or double-count a line.
+	for _, cores := range []int{1, runtime.NumCPU()} {
+		t.Run(fmt.Sprintf("cores=%d", cores), func(t *testing.T) {
+			prev := runtime.GOMAXPROCS(cores)
+			defer runtime.GOMAXPROCS(prev)
+
+			var stdout, stderr strings.Builder
+			if code := run([]string{path}, nil, &stdout, &stderr); code != 0 {
+				t.Fatalf("run returned %d, stderr: %s", code, stderr.String())
+			}
+			if got := stdout.String(); got != want {
+				t.Errorf("output mismatch\ngot:\n%s\nwant:\n%s", got, want)
+			}
+		})
+	}
+}
+
 func BenchmarkRun(b *testing.B) {
 	path := filepath.Join(b.TempDir(), "access.jsonl")
 	size := writeLog(b, path, 200_000)
