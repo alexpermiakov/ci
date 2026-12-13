@@ -4,20 +4,23 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
-	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"math"
 	"os"
+	"runtime"
 	"slices"
+	"sync"
 	"text/tabwriter"
 )
 
 const (
-	maxDurMS   = 60000
-	maxLineLen = 1<<20 + 2
+	maxDurMS        = 60000
+	maxLineLen      = 1<<20 + 2
+	rangesPerWorker = 4
 )
 
 type stat struct {
@@ -26,7 +29,7 @@ type stat struct {
 	count    []int // count[ms] = number of requests that took ms milliseconds
 }
 
-// percentile returns the nearest-rank p-th percentile: k = ⌈p·n/100⌉.
+// k = ⌈p·n/100⌉.
 func (s *stat) percentile(p int) int {
 	k := int(math.Ceil(float64(p*s.requests) / 100))
 	seen := 0
@@ -66,36 +69,57 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	r := stdin
-
-	if len(args) == 1 && args[0] != "-" {
-		f, err := os.Open(args[0])
-		if err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-		defer f.Close()
-		r = f
-	}
-
-	br := bufio.NewReader(r)
-	r = br
-
-	if head, _ := br.Peek(2); bytes.Equal(head, []byte{0x1f, 0x8b}) {
-		zr, err := gzip.NewReader(br)
-		if err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-		defer zr.Close()
-		r = zr
-	}
-
-	rep, err := collect(r)
+	f, err := os.Open(args[0])
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	defer f.Close()
+
+	cores := runtime.GOMAXPROCS(0)
+
+	reports := make([]*report, cores)
+	wg := sync.WaitGroup{}
+
+	fi, err := f.Stat()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fsize := fi.Size()
+
+	ranges := cores * rangesPerWorker
+	b, err := splitPoints(f, fsize, ranges)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+
+	todo := make(chan int, ranges)
+	for r := range ranges {
+		todo <- r
+	}
+	close(todo)
+
+	errs := make([]error, cores)
+	for w := range cores {
+		wg.Go(func() {
+			reports[w] = &report{services: make(map[string]*stat)}
+			for r := range todo {
+				if err := collect(io.NewSectionReader(f, b[r], b[r+1]-b[r]), reports[w]); err != nil {
+					errs[w] = err
+					return
+				}
+			}
+		})
+	}
+
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	rep := mergeReports(reports)
 
 	if err := rep.print(stdout); err != nil {
 		fmt.Fprintln(stderr, err)
@@ -105,8 +129,46 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func collect(r io.Reader) (*report, error) {
+func splitPoints(f *os.File, size int64, n int) ([]int64, error) {
+	b := make([]int64, n+1)
+	b[n] = size
+
+	for i := 1; i < n; i++ {
+		raw := size * int64(i) / int64(n)
+		br := bufio.NewReader(io.NewSectionReader(f, raw, size-raw))
+		line, err := br.ReadBytes('\n')
+		if err != nil && err != io.EOF {
+			return nil, err
+		}
+		b[i] = raw + int64(len(line))
+	}
+
+	return b, nil
+}
+
+func mergeReports(reports []*report) *report {
 	rep := &report{services: make(map[string]*stat)}
+
+	for _, report := range reports {
+		rep.malformed += report.malformed
+		for k, v := range report.services {
+			dst := rep.services[k]
+			if dst == nil {
+				rep.services[k] = v
+				continue
+			}
+			dst.requests += v.requests
+			dst.errs += v.errs
+			for ms, c := range v.count {
+				dst.count[ms] += c
+			}
+		}
+	}
+
+	return rep
+}
+
+func collect(r io.Reader, rep *report) error {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(nil, maxLineLen)
 
@@ -135,7 +197,7 @@ func collect(r io.Reader) (*report, error) {
 		}
 	}
 
-	return rep, sc.Err()
+	return sc.Err()
 }
 
 func (rep *report) print(w io.Writer) error {
