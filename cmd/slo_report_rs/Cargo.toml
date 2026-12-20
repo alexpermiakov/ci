@@ -1,0 +1,27 @@
+[package]
+name = "slo_report"
+version = "0.1.0"
+edition = "2024"
+
+# Only benches/run.rs is a benchmark. Without bench = false, `cargo bench`
+# also starts the lib's and bin's test harnesses, which reject criterion's flags.
+[lib]
+bench = false
+
+[[bin]]
+name = "slo_report"
+path = "src/main.rs"
+bench = false
+
+[[bench]]
+name = "run"
+harness = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+criterion = "0.8.2"
+rand = "0.10.5"
+tempfile = "3"
