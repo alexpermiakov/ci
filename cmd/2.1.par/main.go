@@ -40,12 +40,15 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	maxRunning := runJobs(jobs, *k)
+	start := time.Now()
+	results, maxRunning := runJobs(jobs, *k)
+	elapsed := time.Since(start)
 
-	for _, j := range jobs {
-		fmt.Fprintln(stdout, j.name, "done")
+	for _, res := range results {
+		fmt.Fprintln(stdout, res)
 	}
 	fmt.Fprintf(stdout, "max_running=%d\n", maxRunning)
+	fmt.Fprintf(stderr, "elapsed=%dms\n", elapsed.Milliseconds())
 
 	return 0
 }
@@ -60,11 +63,10 @@ func parseJobs(r io.Reader) ([]job, error) {
 	sc := bufio.NewScanner(r)
 
 	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
+		fields := strings.Fields(sc.Text())
+		if len(fields) != 2 {
 			continue
 		}
-		fields := strings.Fields(line)
 		ms, err := strconv.Atoi(fields[1])
 		if err != nil {
 			continue
@@ -75,18 +77,20 @@ func parseJobs(r io.Reader) ([]job, error) {
 	return jobs, sc.Err()
 }
 
-func runJobs(jobs []job, k int) int {
+func runJobs(jobs []job, k int) ([]string, int) {
+	results := make([]string, len(jobs))
 	running := atomic.Int64{}
 	wg := sync.WaitGroup{}
 	maxRunning := 0
 	slots := make(chan struct{}, k)
 
-	for _, j := range jobs {
+	for i, j := range jobs {
 		slots <- struct{}{}
 		maxRunning = max(maxRunning, int(running.Add(1)))
 
 		wg.Go(func() {
 			time.Sleep(j.dur)
+			results[i] = j.name + " done"
 			running.Add(-1)
 			<-slots
 		})
@@ -94,7 +98,7 @@ func runJobs(jobs []job, k int) int {
 
 	wg.Wait()
 
-	return maxRunning
+	return results, maxRunning
 }
 
 func main() {

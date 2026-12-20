@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -23,6 +24,7 @@ func TestParseJobs(t *testing.T) {
 		{"keeps input order", "b 300\na 100\n", []job{{"b", 300 * ms}, {"a", 100 * ms}}},
 		{"blank lines and extra spaces", "\n  a   100  \n \t\nb 200", []job{{"a", 100 * ms}, {"b", 200 * ms}}},
 		{"non-numeric duration skipped", "a x\nb 200\n", []job{{"b", 200 * ms}}},
+		{"wrong field count skipped", "oops\na 100 extra\nb 200\n", []job{{"b", 200 * ms}}},
 	}
 
 	for _, tt := range tests {
@@ -58,14 +60,20 @@ func TestRunJobs(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var jobs []job
-				for _, d := range tt.durs {
-					jobs = append(jobs, job{"j", d})
+				var wantResults []string
+				for i, d := range tt.durs {
+					name := strconv.Itoa(i)
+					jobs = append(jobs, job{name, d})
+					wantResults = append(wantResults, name+" done")
 				}
 
 				start := time.Now()
-				gotMax := runJobs(jobs, tt.k)
+				gotResults, gotMax := runJobs(jobs, tt.k)
 				elapsed := time.Since(start)
 
+				if !slices.Equal(gotResults, wantResults) {
+					t.Errorf("results = %q, want %q", gotResults, wantResults)
+				}
 				if gotMax != tt.wantMax {
 					t.Errorf("max running = %d, want %d", gotMax, tt.wantMax)
 				}
@@ -92,8 +100,8 @@ func TestRun(t *testing.T) {
 		wantStdout string
 		wantStderr string
 	}{
-		{"reads stdin, prints in input order", []string{"-k", "1"}, 0, "b done\na done\nmax_running=1\n", ""},
-		{"reads file arg", []string{"-k", "1", file}, 0, "f done\nmax_running=1\n", ""},
+		{"reads stdin, prints in input order", []string{"-k", "1"}, 0, "b done\na done\nmax_running=1\n", "elapsed="},
+		{"reads file arg", []string{"-k", "1", file}, 0, "f done\nmax_running=1\n", "elapsed="},
 		{"missing file", []string{"-k", "1", missing}, 1, "", "missing.txt"},
 		{"k not set", nil, 2, "", "usage: par"},
 		{"too many args", []string{"-k", "1", file, file}, 2, "", "usage: par"},
