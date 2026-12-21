@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -71,10 +72,20 @@ func run(signalCtx context.Context, args []string, stdin io.Reader, stdout, stde
 			fmt.Fprintln(stdout, j.name, "done")
 		}
 	}
-	fmt.Fprintf(stdout, "elapsed=%v\n", elapsed)
+	fmt.Fprintf(stderr, "elapsed=%dms\n", elapsed.Milliseconds())
 
+	if signalCtx.Err() != nil {
+		if se, ok := errors.AsType[signalError](context.Cause(signalCtx)); ok {
+			return 128 + int(se.sig)
+		}
+		return 130
+	}
 	return 0
 }
+
+type signalError struct{ sig syscall.Signal }
+
+func (e signalError) Error() string { return e.sig.String() + " signal received" }
 
 type job struct {
 	name     string
@@ -93,7 +104,7 @@ func parseJobs(r io.Reader) ([]*job, error) {
 		}
 		name := fields[0]
 		duration, err := time.ParseDuration(fields[1])
-		if err != nil {
+		if err != nil || duration < 0 {
 			continue
 		}
 		jobs = append(jobs, &job{name: name, duration: duration})
@@ -119,8 +130,15 @@ func runJobs(ctx context.Context, jobs []*job) {
 }
 
 func main() {
-	signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	signalCtx, cancel := context.WithCancelCause(context.Background())
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		s := <-sigs
+		cancel(signalError{s.(syscall.Signal)})
+	}()
+
 	code := run(signalCtx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
-	stop()
+	signal.Stop(sigs)
 	os.Exit(code)
 }
