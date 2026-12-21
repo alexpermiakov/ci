@@ -99,7 +99,7 @@ func parseJobs(r io.Reader) ([]*job, error) {
 
 	for sc.Scan() {
 		fields := strings.Fields(sc.Text())
-		if len(fields) < 2 {
+		if len(fields) != 2 {
 			continue
 		}
 		name := fields[0]
