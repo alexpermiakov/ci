@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -16,10 +17,26 @@ import (
 func run(signalCtx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("deadline", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	d := fs.Duration("d", 0, "deadline before jobs cancelation")
+	fs.Usage = func() {
+		fmt.Fprintf(fs.Output(), "usage: %s -d duration [file|-]\n", fs.Name())
+		fs.PrintDefaults()
+	}
+	d := fs.Duration("d", 0, "time limit for the whole run, e.g. 500ms or 2s (required)")
 
-	if err := fs.Parse(args); err != nil || fs.NArg() > 1 || *d <= 0 {
-		fmt.Fprintf(stderr, "usage: deadline -d 1s [file|-]\n")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if *d <= 0 {
+		fmt.Fprintln(stderr, "-d must be a positive duration")
+		fs.Usage()
+		return 2
+	}
+	if fs.NArg() > 1 {
+		fmt.Fprintln(stderr, "at most one input file")
+		fs.Usage()
 		return 2
 	}
 
@@ -44,17 +61,14 @@ func run(signalCtx context.Context, args []string, stdin io.Reader, stdout, stde
 	defer cancel()
 
 	start := time.Now()
-	if err := runJobs(ctx, jobs); err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
+	runJobs(ctx, jobs)
 	elapsed := time.Since(start)
 
-	for _, job := range jobs {
-		if job.err != nil {
-			fmt.Fprintf(stdout, "%s canceled (%v)\n", job.name, job.err)
+	for _, j := range jobs {
+		if j.err != nil {
+			fmt.Fprintf(stdout, "%s canceled (%v)\n", j.name, j.err)
 		} else {
-			fmt.Fprintln(stdout, job.name, "done")
+			fmt.Fprintln(stdout, j.name, "done")
 		}
 	}
 	fmt.Fprintf(stdout, "elapsed=%v\n", elapsed)
@@ -73,12 +87,7 @@ func parseJobs(r io.Reader) ([]*job, error) {
 	sc := bufio.NewScanner(r)
 
 	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
-		}
-
-		fields := strings.Fields(line)
+		fields := strings.Fields(sc.Text())
 		if len(fields) < 2 {
 			continue
 		}
@@ -93,25 +102,25 @@ func parseJobs(r io.Reader) ([]*job, error) {
 	return jobs, sc.Err()
 }
 
-func runJobs(ctx context.Context, jobs []*job) error {
+func runJobs(ctx context.Context, jobs []*job) {
 	wg := sync.WaitGroup{}
 
-	for _, job := range jobs {
+	for _, j := range jobs {
 		wg.Go(func() {
 			select {
 			case <-ctx.Done():
-				job.err = ctx.Err()
-			case <-time.After(job.duration):
+				j.err = ctx.Err()
+			case <-time.After(j.duration):
 			}
 		})
 	}
 
 	wg.Wait()
-	return nil
 }
 
 func main() {
-	signalCtx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer cancel()
-	os.Exit(run(signalCtx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	code := run(signalCtx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
+	stop()
+	os.Exit(code)
 }
