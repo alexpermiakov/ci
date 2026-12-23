@@ -1,15 +1,23 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
+	"os"
+	"os/signal"
 	"strconv"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
-const addr = "127.0.0.1:8099"
+// How long in-flight requests get to finish after Ctrl-C / SIGTERM.
+const shutdownTimeout = 3 * time.Second
 
 type stat struct {
 	inflight    atomic.Int64
@@ -35,31 +43,29 @@ func (s *stat) count(next http.Handler) http.Handler {
 }
 
 func statusHandler(w http.ResponseWriter, r *http.Request) {
-	code := r.PathValue("code")
-	codeInt, err := strconv.Atoi(code)
+	code, err := strconv.Atoi(r.PathValue("code"))
 
-	if err != nil || codeInt < 100 || codeInt > 599 {
-		w.WriteHeader(http.StatusBadRequest)
-		w.Write([]byte("error"))
+	if err != nil || code < 200 || code > 599 {
+		http.Error(w, "invalid status code: want 200-599", http.StatusBadRequest)
 		return
 	}
 
-	w.WriteHeader(codeInt)
-	w.Write([]byte("status " + code + "\n"))
+	w.WriteHeader(code)
+	fmt.Fprintf(w, "status %d\n", code)
 }
 
 func delayHandler(w http.ResponseWriter, r *http.Request) {
-	delay := r.PathValue("ms")
-	delayInt, err := strconv.Atoi(delay)
-
-	if err != nil || delayInt < 0 {
-		w.WriteHeader(http.StatusBadRequest)
-		w.Write([]byte("error"))
+	ms, err := strconv.Atoi(r.PathValue("ms"))
+	if err != nil || ms < 0 {
+		http.Error(w, "invalid delay: want non-negative milliseconds", http.StatusBadRequest)
 		return
 	}
 
-	time.Sleep(time.Duration(delayInt) * time.Millisecond)
-	w.Write([]byte("ok\n"))
+	select {
+	case <-time.After(time.Duration(ms) * time.Millisecond):
+		fmt.Fprintln(w, "ok")
+	case <-r.Context().Done():
+	}
 }
 
 func hangHandler(w http.ResponseWriter, r *http.Request) {
@@ -67,19 +73,62 @@ func hangHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *stat) statHandler(w http.ResponseWriter, r *http.Request) {
-	res := fmt.Sprintf("inflight=%d max_inflight=%d requests=%d\n",
+	fmt.Fprintf(w, "inflight=%d max_inflight=%d requests=%d\n",
 		s.inflight.Load(), s.maxInflight.Load(), s.requests.Load())
-	w.Write([]byte(res))
+}
+
+func (s *stat) routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("GET /status/{code}", s.count(http.HandlerFunc(statusHandler)))
+	mux.Handle("GET /delay/{ms}", s.count(http.HandlerFunc(delayHandler)))
+	mux.Handle("GET /hang", s.count(http.HandlerFunc(hangHandler)))
+	mux.HandleFunc("GET /stat", s.statHandler)
+	return mux
+}
+
+func run(addr string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	log.Printf("listening on %s", ln.Addr())
+
+	s := &stat{}
+	srv := &http.Server{Handler: s.routes()}
+
+	errChan := make(chan error, 1)
+	go func() {
+		errChan <- srv.Serve(ln)
+	}()
+
+	select {
+	case err := <-errChan:
+		return err
+	case <-ctx.Done():
+	}
+
+	stop() // a second Ctrl-C now kills the process immediately
+	log.Print("shutting down...")
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+
+	err = srv.Shutdown(shutdownCtx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		log.Print("shutdown timed out, closing remaining connections")
+		return srv.Close()
+	}
+	return err
 }
 
 func main() {
-	s := &stat{}
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /status/{code}", statusHandler)
-	mux.HandleFunc("GET /delay/{ms}", delayHandler)
-	mux.HandleFunc("GET /hang", hangHandler)
-	mux.HandleFunc("GET /stat", s.statHandler)
+	addr := flag.String("addr", "127.0.0.1:8099", "address to listen on")
+	flag.Parse()
 
-	fmt.Printf("Listening on %s...\n", addr)
-	log.Fatal(http.ListenAndServe(addr, s.count(mux)))
+	if err := run(*addr); err != nil {
+		log.Fatal(err)
+	}
 }
