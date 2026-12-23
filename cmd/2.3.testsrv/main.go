@@ -16,7 +16,6 @@ import (
 	"time"
 )
 
-// How long in-flight requests get to finish after Ctrl-C / SIGTERM.
 const shutdownTimeout = 3 * time.Second
 
 type stat struct {
