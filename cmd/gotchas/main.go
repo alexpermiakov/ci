@@ -3,7 +3,11 @@ package main
 import (
 	"fmt"
 	"io"
+	"os"
+	"runtime"
+	"runtime/pprof"
 	"sync"
+	"time"
 )
 
 type myReader struct{}
@@ -92,9 +96,57 @@ func concurrentMapWriteFixed() {
 	fmt.Println("len:", len(m))
 }
 
+func goroutineLeakGotcha() {
+	fmt.Println("before:", runtime.NumGoroutine()) // 1
+		
+	ch := make(chan int)
+	go func() {
+		ch <- 1
+	}()
+
+	time.Sleep(100 * time.Millisecond)
+	fmt.Println("after: ", runtime.NumGoroutine()) // 2
+
+	// prints every goroutine's stack, the stuck one is marked "(leaked)"
+	pprof.Lookup("goroutineleak").WriteTo(os.Stdout, 2)
+}
+
+func deadlockGotcha() {
+	ch := make(chan int)
+	ch <- 1
+	fmt.Println(<-ch)
+}
+
+func deadlockWorkersGotcha() {
+	urls := []string{"a.com", "b.com", "c.com"}
+	results := make(chan string)
+	wg := sync.WaitGroup{}
+
+	for _, url := range urls {
+		wg.Go(func() {
+			results <- "fetched " + url // waits for the range loop below
+		})
+	}
+
+	wg.Wait() // waits for the workers
+	close(results)
+	
+	// go func() {
+	// 	wg.Wait();
+	// 	close(results)
+	// }()
+
+	for r := range results { // never reached
+		fmt.Println(r)
+	}
+}
+
 func main() {
 	//nilInterfaceGotcha()
 	//appendSliceGotcha()
 	//concurrentMapWriteGotcha()
-	concurrentMapWriteFixed()
+	//concurrentMapWriteFixed()
+	//goroutineLeakGotcha()
+	//deadlockGotcha()
+	deadlockWorkersGotcha()
 }
