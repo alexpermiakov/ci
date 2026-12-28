@@ -1,12 +1,14 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"runtime"
 	"runtime/pprof"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -124,21 +126,127 @@ func deadlockWorkersGotcha() {
 
 	for _, url := range urls {
 		wg.Go(func() {
-			results <- "fetched " + url // waits for the range loop below
+			results <- "fetched " + url
 		})
 	}
 
-	wg.Wait() // waits for the workers
-	close(results)
+	// wg.Wait() 
+	// close(results)
 	
-	// go func() {
-	// 	wg.Wait();
-	// 	close(results)
-	// }()
+	go func() {
+		wg.Wait();
+		close(results)
+	}()
 
-	for r := range results { // never reached
+	for r := range results {
 		fmt.Println(r)
 	}
+}
+
+func syncOnceExample() {
+	once := sync.Once{}
+	wg := sync.WaitGroup{}
+
+	for i := range 5 {
+		once.Do(func () {
+			fmt.Println("connecting to db...")
+		})
+		fmt.Printf("worker %d uses the connection\n", i)
+	}
+
+	wg.Wait()
+}
+
+func goroutinePanicGotcha() {
+	go func() {
+		panic("boom")
+	}()
+
+	time.Sleep(100 * time.Millisecond)
+	fmt.Println("main is still alive") // never printed
+}
+
+var errNotReady = errors.New("not ready")
+
+type pod struct {
+	name     string
+	restarts int
+}
+
+func checkPod(p *pod) error {
+	if p.restarts > 3 {
+		return fmt.Errorf("pod %s: %w", p.name, errNotReady)
+	}
+	return nil
+}
+
+func podQuiz() {
+	pods := []*pod{{"api", 0}, {"db", 5}, {"web", 1}}
+
+	// every pod restarts once
+	for _, p := range pods {
+		p.restarts++
+	}
+
+	// stop at the first bad pod
+	var err error
+	for _, p := range pods {
+		err = checkPod(p);
+		if err != nil {
+			break
+		}
+	}
+
+	// count 1000 parallel checks
+	var checks atomic.Int64
+	wg := sync.WaitGroup{}
+	for range 1000 {
+		wg.Go(func() {
+			checks.Add(1)
+		})
+	}
+	wg.Wait()
+
+	fmt.Println("db restarts: ", pods[1].restarts)            // want: 6
+	fmt.Println("err:         ", err)                         // want: pod db: not ready
+	fmt.Println("is not ready:", errors.Is(err, errNotReady)) // want: true
+	fmt.Println("checks:      ", checks.Load())               // want: 1000
+}
+
+func filter[T any](items []T, keep func(T) bool) []T {
+	var out []T
+	for _, item := range items {
+		if keep(item) {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+type list[T any] []T
+
+func (l list[T]) filter(keep func(T) bool) list[T] {
+	return filter(l, keep)
+}
+
+// a method with its own type parameter, needs Go 1.27
+func (l list[T]) mapTo[R any](f func(T) R) []R {
+	var out []R
+	for _, item := range l {
+		out = append(out, f(item))
+	}
+	return out
+}
+
+func genericsExample() {
+	nums := []int{1, 2, 3, 4}
+	even := filter(nums, func(n int) bool { return n%2 == 0 })
+	fmt.Println("even:", even) // [2 4]
+
+	pods := list[pod]{{"api", 0}, {"db", 5}, {"web", 1}}
+	bad := pods.filter(func(p pod) bool { return p.restarts > 3 })
+	names := bad.mapTo(func(p pod) string { return p.name })
+	fmt.Println("bad pods:", names) // [db]
 }
 
 func main() {
@@ -148,5 +256,9 @@ func main() {
 	//concurrentMapWriteFixed()
 	//goroutineLeakGotcha()
 	//deadlockGotcha()
-	deadlockWorkersGotcha()
+	//deadlockWorkersGotcha()
+	//syncOnceExample()
+	//goroutinePanicGotcha()
+	//podQuiz()
+	genericsExample()
 }
