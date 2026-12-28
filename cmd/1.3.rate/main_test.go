@@ -92,7 +92,7 @@ func TestCollect(t *testing.T) {
 	}
 }
 
-func TestcollectLongLine(t *testing.T) {
+func TestCollectLongLine(t *testing.T) {
 
 	ok := strings.Repeat("x", 900_000) + "\napi 200\n"
 	stats, malformed, err := collect(strings.NewReader(ok))
@@ -112,7 +112,7 @@ func TestcollectLongLine(t *testing.T) {
 	}
 }
 
-func TestcollectReaderError(t *testing.T) {
+func TestCollectReaderError(t *testing.T) {
 	boom := errors.New("boom")
 	stats, malformed, err := collect(iotest.ErrReader(boom))
 	if !errors.Is(err, boom) {

@@ -1,4 +1,4 @@
-module ci
+module github.com/alexpermiakov/ci
 
 go 1.27.4
 
