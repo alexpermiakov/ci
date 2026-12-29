@@ -21,17 +21,27 @@ func TestWorkerPool(t *testing.T) {
 		good.URL + "/1", good.URL + "/2",
 	}
 
-	results, err := workerPool(t.Context(), urls, 2)
+	in := make(chan string)
+	go func() {
+		defer close(in)
+		for _, u := range urls {
+			in <- u
+		}
+	}()
+
+	results, err := workerPool(t.Context(), in, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
 
+	count := 0
 	got := map[string]result{}
-	for _, r := range results {
+	for r := range results {
+		count++
 		got[r.url] = r
 	}
-	if len(results) != len(urls) || len(got) != len(urls) {
-		t.Fatalf("got %d results for %d URLs, want one each: %v", len(results), len(urls), results)
+	if count != len(urls) || len(got) != len(urls) {
+		t.Fatalf("got %d results for %d URLs, want one each: %v", count, len(urls), got)
 	}
 
 	for _, u := range urls[:3] {
