@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"sync"
 	"time"
 )
@@ -16,28 +17,25 @@ type result struct {
 	err      error
 }
 
-func process(ctx context.Context, url string) (result, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
-
+func process(ctx context.Context, url string) result {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return result{}, err
+		return result{url: url, err: err}
 	}
 
 	client := &http.Client{}
-
 	res, err := client.Do(req)
 	if err != nil {
-		return result{}, err
+		return result{url: url, err: err}
 	}
-
 	defer res.Body.Close()
 
 	bodySize, err := io.Copy(io.Discard, res.Body)
 	if err != nil {
-		return result{}, err
+		return result{url: url, err: err}
 	}
 
-	return result{url: url, status: res.StatusCode, bodySize: int(bodySize)}, nil
+	return result{url, res.StatusCode, int(bodySize), nil}
 }
 
 func workerPool(ctx context.Context, urls []string, n int) ([]result, error) {
@@ -46,29 +44,25 @@ func workerPool(ctx context.Context, urls []string, n int) ([]result, error) {
 	}
 
 	jobs := make(chan string)
+	wg := sync.WaitGroup{}
+	results := make(chan result, len(urls))
 
 	go func() {
 		defer close(jobs)
-		for _, u := range urls {
-			jobs <- u
+		for _, url := range urls {
+			jobs <- url
 		}
 	}()
 
-	results := make(chan result, len(urls))
-	wg := sync.WaitGroup{}
-
 	for range n {
 		wg.Go(func() {
-			for u := range jobs {
-				if ctx.Err() != nil {
-					results <- result{url: u, err: fmt.Errorf("not tried: %w", ctx.Err())}
+			for url := range jobs {
+				if err := ctx.Err(); err != nil {
+					results <- result{url: url, err: err}
 					continue
 				}
-				r, err := process(ctx, u)
-				if err != nil {
-					r = result{url: u, err: err}
-				}
-				results <- r
+				res := process(ctx, url)
+				results <- res
 			}
 		})
 	}
@@ -77,37 +71,37 @@ func workerPool(ctx context.Context, urls []string, n int) ([]result, error) {
 	close(results)
 
 	out := []result{}
-
-	for r := range results {
-		out = append(out, r)
+	for res := range results {
+		out = append(out, res)
 	}
 
 	return out, nil
 }
 
 func main() {
-	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 1400*time.Millisecond)
 	defer cancel()
 
 	urls := []string{
-		"https://go.dev",
-		"https://pkg.go.dev",
-		"https://kubernetes.io",
-		"https://github.com",
-		"https://example.com",
+		"https://go.dev/",
+		"https://k8s.io",
+		"https://pkg.go.dev/",
+		"https://gobyexample.com/",
+		"https://handbook.modular.com/",
 	}
 
-	results, err := workerPool(ctx, urls, 3)
+	results, err := workerPool(ctx, urls, 5)
 	if err != nil {
-		fmt.Println("error:", err)
-		return
+		fmt.Println(err)
+		os.Exit(1)
 	}
 
-	for _, r := range results {
-		if r.err != nil {
-			fmt.Printf("%s error: %v\n", r.url, r.err)
-			continue
+	for _, res := range results {
+		fmt.Print(res.url, " ")
+		if res.err != nil {
+			fmt.Println(res.err)
+		} else {
+			fmt.Println(res.status, res.bodySize)
 		}
-		fmt.Printf("%s status=%d size=%d\n", r.url, r.status, r.bodySize)
 	}
 }
