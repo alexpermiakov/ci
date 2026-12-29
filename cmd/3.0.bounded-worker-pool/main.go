@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -32,6 +33,14 @@ type result struct {
 	status   int
 	bodySize int
 	err      error
+}
+
+type signalError struct {
+	sig syscall.Signal
+}
+
+func (e signalError) Error() string {
+	return e.sig.String() + " signal received"
 }
 
 func process(ctx context.Context, url string) result {
@@ -115,6 +124,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	defer file.Close()
 
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	urls := make(chan string)
 	var readErr error
 
@@ -129,13 +141,22 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	out := bufio.NewWriter(stdout) // remembers the first write error
 	for res := range results {
-		fmt.Fprint(stdout, res.url, " ")
+		fmt.Fprint(out, res.url, " ")
 		if res.err != nil {
-			fmt.Fprintln(stdout, res.err)
+			fmt.Fprintln(out, res.err)
 		} else {
-			fmt.Fprintln(stdout, res.status, res.bodySize)
+			fmt.Fprintln(out, res.status, res.bodySize)
 		}
+		if out.Flush() != nil {
+			cancel()
+		}
+	}
+
+	if err := out.Flush(); err != nil {
+		fmt.Fprintln(stderr, "writing results:", err)
+		return 1
 	}
 
 	if readErr != nil {
@@ -143,12 +164,28 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	if ctx.Err() != nil {
+		cause := context.Cause(ctx)
+		fmt.Fprintln(stderr, "stopped early:", cause)
+		var e signalError
+		if errors.As(cause, &e) {
+			return 128 + int(e.sig)
+		}
+		return 1
+	}
+
 	return 0
 }
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
-	stop()
-	os.Exit(code)
+	ctx, cancel := context.WithCancelCause(context.Background())
+
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		sig := <-sigs
+		cancel(signalError{sig.(syscall.Signal)})
+	}()
+
+	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
 }
