@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -90,11 +92,38 @@ func workerPool(ctx context.Context, urls <-chan string, n int) (<-chan result, 
 	return results, nil
 }
 
-func readURLs(ctx context.Context, r io.Reader, urls chan<- string) error {
+func readDone(f *os.File) (map[string]bool, error) {
+	done := map[string]bool{}
+	var size int64
+
+	r := bufio.NewReader(f)
+	for {
+		line, err := r.ReadString('\n')
+		if err == io.EOF {
+			return done, f.Truncate(size)
+		}
+		if err != nil {
+			return nil, err
+		}
+		size += int64(len(line))
+
+		if fields := strings.Fields(line); len(fields) == 3 {
+			if _, err := strconv.Atoi(fields[1]); err == nil {
+				done[fields[0]] = true
+			}
+		}
+	}
+}
+
+func readURLs(ctx context.Context, r io.Reader, done map[string]bool, urls chan<- string) error {
 	scanner := bufio.NewScanner(r)
 	for scanner.Scan() {
+		url := scanner.Text()
+		if done[url] {
+			continue
+		}
 		select {
-		case urls <- scanner.Text():
+		case urls <- url:
 		case <-ctx.Done():
 			return nil
 		}
@@ -107,13 +136,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("pool", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	n := fs.Int("n", 1000, "number of workers")
+	output := fs.String("o", "results.txt", "results file; URLs already in it are skipped (default: print to stdout)")
 
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 
 	if fs.NArg() != 1 {
-		fmt.Fprintln(stderr, "usage: pool [-n workers] <file with one URL per line>")
+		fmt.Fprintln(stderr, "usage: pool [-n workers] [-o results] <file with one URL per line>")
 		return 2
 	}
 
@@ -124,6 +154,23 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	defer file.Close()
 
+	done := map[string]bool{}
+	if *output != "" {
+		f, err := os.OpenFile(*output, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o644)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		defer f.Close()
+
+		done, err = readDone(f)
+		if err != nil {
+			fmt.Fprintln(stderr, "reading previous results:", err)
+			return 1
+		}
+		stdout = f
+	}
+
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -131,7 +178,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	var readErr error
 
 	go func() {
-		readErr = readURLs(ctx, file, urls)
+		readErr = readURLs(ctx, file, done, urls)
 		close(urls)
 	}()
 
@@ -141,8 +188,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	out := bufio.NewWriter(stdout) // remembers the first write error
+	out := bufio.NewWriter(stdout)
 	for res := range results {
+		if res.err != nil && ctx.Err() != nil {
+			continue
+		}
 		fmt.Fprint(out, res.url, " ")
 		if res.err != nil {
 			fmt.Fprintln(out, res.err)
