@@ -14,7 +14,9 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"sync"
 	"syscall"
 )
 
@@ -132,34 +134,70 @@ func groupBySize(ctx context.Context, fsys fs.FS) (map[fileKey][]string, error) 
 	return groups, errors.Join(errs...)
 }
 
+func calc(fsys fs.FS, path string, limit int64) (string, error) {
+	f, err := fsys.Open(path)
+	if err != nil {
+		return "", err
+	}
+	hash, err := hashFile(io.LimitReader(f, limit))
+	f.Close()
+	return hash, err
+}
+
+type pathmeta struct {
+	path string
+	size int64
+}
+
 func groupByHash(ctx context.Context, fsys fs.FS, candidates map[fileKey][]string, limit int64) (map[fileKey][]string, error) {
-	var errs []error
+	numCores := runtime.GOMAXPROCS(0)
+	errs := []error{}
+	pathchan := make(chan pathmeta)
 	groups := map[fileKey][]string{}
 
-	for candidate, paths := range candidates {
-		if len(paths) == 1 {
-			continue
-		}
-		for _, path := range paths {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-
-			f, err := fsys.Open(path)
-			if err != nil {
-				errs = append(errs, err)
+	go func() {
+		defer close(pathchan)
+		for candidate, paths := range candidates {
+			if len(paths) == 1 {
 				continue
 			}
-			hash, err := hashFile(io.LimitReader(f, limit))
-			f.Close()
-			if err != nil {
-				errs = append(errs, err)
-				continue
+			for _, path := range paths {
+				select {
+				case pathchan <- pathmeta{path, candidate.size}:
+				case <-ctx.Done():
+					return
+				}
 			}
-
-			key := fileKey{candidate.size, hash}
-			groups[key] = append(groups[key], path)
 		}
+	}()
+
+	wg := sync.WaitGroup{}
+	mu := sync.Mutex{}
+
+	for range numCores {
+		wg.Go(func() {
+			for m := range pathchan {
+				hash, err := calc(fsys, m.path, limit)
+
+				mu.Lock()
+				if err != nil {
+					errs = append(errs, err)
+				} else {
+					key := fileKey{m.size, hash}
+					groups[key] = append(groups[key], m.path)
+				}
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
+	for _, paths := range groups {
+		slices.Sort(paths)
 	}
 
 	return groups, errors.Join(errs...)
