@@ -57,8 +57,8 @@ func sensorSource(ctx context.Context) <-chan string {
 	return ch
 }
 
-func merge(ctx context.Context, chs ...<-chan string) <-chan string {
-	res := make(chan string)
+func merge[T any](ctx context.Context, chs ...<-chan T) <-chan T {
+	res := make(chan T)
 	wg := sync.WaitGroup{}
 
 	for _, ch := range chs {
