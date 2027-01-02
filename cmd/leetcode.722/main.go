@@ -7,37 +7,35 @@ import (
 
 func removeComments(source []string) []string {
 	res := []string{}
-	newLine := strings.Builder{}
-	blockStarts := false
+	sb := strings.Builder{}
+	inBlock := false
 
 	for _, line := range source {
 		for i := 0; i < len(line); i++ {
-			hasNext := i+1 < len(line)
-
-			if blockStarts {
-				if hasNext && line[i] == '*' && line[i+1] == '/' {
-					blockStarts = false
+			if inBlock {
+				if strings.HasPrefix(line[i:], "*/") {
+					inBlock = false
 					i++
 				}
 				continue
 			}
 
-			if hasNext && line[i] == '/' && line[i+1] == '*' {
-				blockStarts = true
+			if strings.HasPrefix(line[i:], "/*") {
+				inBlock = true
 				i++
 				continue
 			}
 
-			if hasNext && line[i] == '/' && line[i+1] == '/' {
+			if strings.HasPrefix(line[i:], "//") {
 				break
 			}
 
-			newLine.WriteByte(line[i])
+			sb.WriteByte(line[i])
 		}
 
-		if !blockStarts && newLine.Len() > 0 {
-			res = append(res, newLine.String())
-			newLine.Reset()
+		if !inBlock && sb.Len() > 0 {
+			res = append(res, sb.String())
+			sb.Reset()
 		}
 	}
 
